@@ -5,7 +5,7 @@ import time
 from urllib import error, request
 
 
-DEFAULT_SERVER_URL = "http://localhost:5000/api/sensor"
+DEFAULT_SERVER_URL = "http://localhost:8000/api/sensor"
 
 
 def make_payload(worker_id, pressure, temperature, sos):
