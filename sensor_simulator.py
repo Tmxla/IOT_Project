@@ -8,14 +8,13 @@ from urllib import error, request
 DEFAULT_SERVER_URL = "http://localhost:8000/api/sensor"
 
 
-def make_payload(worker_id, pressure, temperature, sos):
+def make_payload(worker_id, pressure, temperature):
     return {
         "worker_id": worker_id,
         "pressure": pressure,
         "temperature": temperature,
         "gps_lat": 37.5665,
         "gps_lng": 126.9780,
-        "sos": sos,
     }
 
 
@@ -39,7 +38,6 @@ def build_parser():
     parser.add_argument("--worker-id", default="W01", help="Worker ID")
     parser.add_argument("--pressure", type=int, help="FSR pressure value")
     parser.add_argument("--temperature", type=float, help="Temperature value")
-    parser.add_argument("--sos", action="store_true", help="Send SOS emergency state")
     parser.add_argument(
         "--loop",
         action="store_true",
@@ -60,7 +58,7 @@ def main():
         if temperature is None:
             temperature = round(random.uniform(28.0, 38.0), 1)
 
-        payload = make_payload(args.worker_id, pressure, temperature, args.sos)
+        payload = make_payload(args.worker_id, pressure, temperature)
 
         try:
             status, response_json = send_payload(args.url, payload)
