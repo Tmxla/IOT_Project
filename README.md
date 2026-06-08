@@ -20,7 +20,6 @@ IOT_Project/
 - `GET /api/status`: 최신 작업자 상태 반환
 - 압력 임계값: `500`
 - 온도 임계값: `35.0`
-- `sos`가 `true`이면 전체 상태는 `긴급`
 - 압력이 `500`보다 낮으면 안전모 상태는 `미착용`
 - 온도가 `35.0` 이상이면 온도 상태는 `고온 위험`
 - GPS는 실내 테스트를 위해 고정 좌표 사용
@@ -96,8 +95,7 @@ ipconfig
   "pressure": 720,
   "temperature": 32.5,
   "gps_lat": 37.5665,
-  "gps_lng": 126.9780,
-  "sos": false
+  "gps_lng": 126.9780
 }
 ```
 
@@ -114,7 +112,6 @@ ipconfig
   "temperature": 32.5,
   "gps_lat": 37.5665,
   "gps_lng": 126.978,
-  "sos": false,
   "helmet_status": "착용",
   "helmet_status_code": "wearing",
   "temperature_status": "정상",
@@ -154,7 +151,6 @@ python sensor_simulator.py
 python sensor_simulator.py --pressure 720 --temperature 32.5
 python sensor_simulator.py --pressure 300 --temperature 32.5
 python sensor_simulator.py --pressure 720 --temperature 36.5
-python sensor_simulator.py --pressure 720 --temperature 32.5 --sos
 ```
 
 2초마다 랜덤 데이터 전송:
@@ -185,7 +181,6 @@ python sensor_simulator.py --url http://192.168.0.10:8000/api/sensor
 | 부품 | ESP32-C3 예시 핀 | 설명 |
 | --- | --- | --- |
 | FSR402 압력 센서 | GPIO4 | ADC 입력 |
-| SOS 버튼 | GPIO3 | `INPUT_PULLUP`, 누르면 GND 연결 |
 | DHT11/DHT22 데이터 | GPIO10 | 추후 온도 센서 연결 시 사용 |
 | GND | GND | 공통 접지 |
 | 3.3V | 3V3 | 센서 전원 |
@@ -195,5 +190,3 @@ FSR402는 10kΩ 저항과 함께 전압 분배 회로로 연결합니다.
 ```text
 3.3V ─ FSR402 ─ GPIO4(ADC) ─ 10kΩ ─ GND
 ```
-
-SOS 버튼은 한쪽을 GPIO3, 다른 한쪽을 GND에 연결합니다. 코드에서 `INPUT_PULLUP`을 사용하므로 버튼을 누르면 `sos = true`가 됩니다.
