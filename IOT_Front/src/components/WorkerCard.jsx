@@ -22,13 +22,25 @@ const getAvatarBg = (id) => {
   return colors[sum % colors.length];
 };
 
+const HIGH_TEMPERATURE_THRESHOLD = 39.0;
+const LOW_TEMPERATURE_THRESHOLD = 33.0;
+
+const isTemperatureWarning = (temperature) =>
+  temperature !== null &&
+  temperature !== undefined &&
+  (temperature >= HIGH_TEMPERATURE_THRESHOLD || temperature < LOW_TEMPERATURE_THRESHOLD);
+
 export default function WorkerCard({ worker }) {
   let borderColor = 'border-emerald-500';
   let bannerColor = 'bg-emerald-500';
+  const isHelmetWarning = worker.helmet_status_code === 'not_wearing';
 
   if (
     worker.overall_status_code === 'not_wearing' ||
-    worker.overall_status_code === 'high_temperature'
+    worker.overall_status_code === 'high_temperature' ||
+    worker.overall_status_code === 'low_temperature' ||
+    worker.temperature_status_code === 'high_temperature' ||
+    worker.temperature_status_code === 'low_temperature'
   ) {
     borderColor = 'border-amber-500';
     bannerColor = 'bg-amber-500';
@@ -48,24 +60,20 @@ export default function WorkerCard({ worker }) {
         </div>
         <div className="pr-6">
           <h3 className="font-semibold text-slate-800 text-lg">{worker.name}</h3>
-          <p className="text-xs text-slate-500 font-mono tracking-tighter">
-            {worker.gps_lat === null
-              ? "위치 정보 없음"
-              : `Lat ${worker.gps_lat.toFixed(4)} / Lng ${worker.gps_lng.toFixed(4)}`}
-          </p>
+          <p className="text-xs text-slate-500 font-mono tracking-tighter">ID {worker.id}</p>
         </div>
       </div>
 
       <div className="flex space-x-8 mb-5 mt-2">
         <div className="border-l-[3px] border-slate-200 pl-3">
           <p className="text-[10px] text-slate-400 font-bold tracking-wider mb-1">PRESSURE</p>
-          <p className={`text-xl font-light ${worker.pressure === null ? 'text-slate-400 text-sm font-semibold' : worker.pressure >= 500 ? 'text-slate-800' : 'text-red-600'}`}>
+          <p className={`text-xl font-light ${worker.pressure === null ? 'text-slate-400 text-sm font-semibold' : isHelmetWarning ? 'text-red-600' : 'text-slate-800'}`}>
             {worker.pressure === null ? "대기중" : `${worker.pressure} PSI`}
           </p>
         </div>
         <div className="border-l-[3px] border-slate-200 pl-3">
           <p className="text-[10px] text-slate-400 font-bold tracking-wider mb-1">TEMP</p>
-          <p className={`text-xl font-light ${worker.temperature === null ? 'text-slate-400 text-sm font-semibold' : worker.temperature >= 35.0 ? 'text-red-600' : 'text-slate-800'}`}>
+          <p className={`text-xl font-light ${worker.temperature === null ? 'text-slate-400 text-sm font-semibold' : isTemperatureWarning(worker.temperature) ? 'text-red-600' : 'text-slate-800'}`}>
             {worker.temperature === null ? "대기중" : `${worker.temperature.toFixed(1)}°C`}
           </p>
         </div>
@@ -93,6 +101,15 @@ export default function WorkerCard({ worker }) {
           </>
         )}
       </div>
+
+      {worker.gyro_x !== null && worker.gyro_x !== undefined && (
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <p className="text-[10px] text-slate-400 font-bold tracking-wider mb-1">GYRO (rad/s)</p>
+          <p className="text-xs font-mono text-slate-600">
+            X {worker.gyro_x.toFixed(2)} / Y {worker.gyro_y.toFixed(2)} / Z {worker.gyro_z.toFixed(2)}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

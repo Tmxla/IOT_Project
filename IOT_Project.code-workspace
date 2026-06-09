@@ -1,0 +1,12 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "esp32_smart_helmet",
+			"path": "../../Documents/PlatformIO/Projects/esp32_smart_helmet"
+		}
+	],
+	"settings": {}
+}

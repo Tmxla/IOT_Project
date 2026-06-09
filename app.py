@@ -5,14 +5,18 @@ from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 
-PRESSURE_THRESHOLD = 500
-TEMPERATURE_THRESHOLD = 35.0
+PRESSURE_WEARING_THRESHOLD = 3000
+HIGH_TEMPERATURE_THRESHOLD = 39.0
+LOW_TEMPERATURE_THRESHOLD = 30.8
+FIXED_LAT = 37.5665
+FIXED_LNG = 126.9780
 
 STATUS_LABELS = {
     "wearing": "\ucc29\uc6a9",
     "not_wearing": "\ubbf8\ucc29\uc6a9",
     "normal": "\uc815\uc0c1",
     "high_temperature": "\uace0\uc628 \uc704\ud5d8",
+    "low_temperature": "\uc800\uc628 \uc704\ud5d8",
     "no_data": "\ub370\uc774\ud130 \uc5c6\uc74c",
 }
 
@@ -22,6 +26,11 @@ latest_sensor_data = {
     "temperature": None,
     "gps_lat": None,
     "gps_lng": None,
+    "position_type": "fixed",
+    "is_wearing": None,
+    "gyro_x": None,
+    "gyro_y": None,
+    "gyro_z": None,
     "helmet_status": STATUS_LABELS["no_data"],
     "helmet_status_code": "no_data",
     "temperature_status": STATUS_LABELS["no_data"],
@@ -44,16 +53,41 @@ def utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
-def judge_status(pressure, temperature):
-    helmet_status = "wearing" if pressure >= PRESSURE_THRESHOLD else "not_wearing"
-    temperature_status = (
-        "high_temperature" if temperature >= TEMPERATURE_THRESHOLD else "normal"
-    )
+def parse_optional_bool(value):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "y"}:
+            return True
+        if normalized in {"false", "0", "no", "n"}:
+            return False
+    raise ValueError
+
+
+def judge_status(pressure, temperature, is_wearing=None):
+    if is_wearing is None:
+        helmet_status = (
+            "wearing" if pressure >= PRESSURE_WEARING_THRESHOLD else "not_wearing"
+        )
+    else:
+        helmet_status = "wearing" if is_wearing else "not_wearing"
+
+    if temperature >= HIGH_TEMPERATURE_THRESHOLD:
+        temperature_status = "high_temperature"
+    elif temperature < LOW_TEMPERATURE_THRESHOLD:
+        temperature_status = "low_temperature"
+    else:
+        temperature_status = "normal"
 
     if helmet_status == "not_wearing":
         overall_status = "not_wearing"
-    elif temperature_status == "high_temperature":
-        overall_status = "high_temperature"
+    elif temperature_status != "normal":
+        overall_status = temperature_status
     else:
         overall_status = "normal"
 
@@ -70,8 +104,6 @@ def receive_sensor_data():
         "worker_id",
         "pressure",
         "temperature",
-        "gps_lat",
-        "gps_lng",
     ]
     missing_fields = [field for field in required_fields if field not in data]
     if missing_fields:
@@ -81,13 +113,17 @@ def receive_sensor_data():
         worker_id = str(data["worker_id"])
         pressure = int(data["pressure"])
         temperature = float(data["temperature"])
-        gps_lat = float(data["gps_lat"])
-        gps_lng = float(data["gps_lng"])
+        gps_lat = float(data.get("gps_lat", FIXED_LAT))
+        gps_lng = float(data.get("gps_lng", FIXED_LNG))
+        is_wearing = parse_optional_bool(data.get("is_wearing"))
+        gyro_x = float(data["gyro_x"]) if "gyro_x" in data else None
+        gyro_y = float(data["gyro_y"]) if "gyro_y" in data else None
+        gyro_z = float(data["gyro_z"]) if "gyro_z" in data else None
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid sensor data type"}), 400
 
     helmet_status, temperature_status, overall_status = judge_status(
-        pressure, temperature
+        pressure, temperature, is_wearing
     )
 
     latest_sensor_data.update(
@@ -97,6 +133,11 @@ def receive_sensor_data():
             "temperature": temperature,
             "gps_lat": gps_lat,
             "gps_lng": gps_lng,
+            "position_type": "fixed",
+            "is_wearing": helmet_status == "wearing",
+            "gyro_x": gyro_x,
+            "gyro_y": gyro_y,
+            "gyro_z": gyro_z,
             "helmet_status": STATUS_LABELS[helmet_status],
             "helmet_status_code": helmet_status,
             "temperature_status": STATUS_LABELS[temperature_status],

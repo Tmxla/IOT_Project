@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import dynamic from 'next/dynamic';
+import React, { useState, useEffect, useRef } from "react";
 import Sidebar from "@/components/Sidebar";
 import WorkerCard from "@/components/WorkerCard";
 
-const MapComponent = dynamic(() => import('@/components/MapComponent'), { ssr: false });
+const PRESSURE_THRESHOLD = 3000;
+const HIGH_TEMPERATURE_THRESHOLD = 39.0;
+const LOW_TEMPERATURE_THRESHOLD = 30.8;
 
 const getInitials = (name) => {
   if (!name) return "";
@@ -31,10 +32,55 @@ const getAvatarBg = (id) => {
   return colors[sum % colors.length];
 };
 
+const getAlertInfo = (data) => {
+  const alerts = [];
+  const pressure = Number(data.pressure);
+  const temperature = Number(data.temperature);
+  const hasPressure = Number.isFinite(pressure);
+  const hasTemperature = Number.isFinite(temperature);
+  const hasHelmetStatus =
+    data.helmet_status_code &&
+    data.helmet_status_code !== "no_data" &&
+    data.helmet_status_code !== "waiting";
+
+  if (data.helmet_status_code === "not_wearing" || (!hasHelmetStatus && hasPressure && pressure < PRESSURE_THRESHOLD)) {
+    alerts.push({
+      label: "안전모 미착용",
+      detail: `착용 상태 ${data.helmet_status ?? "미착용"} / 압력 ${data.pressure ?? "-"} PSI`,
+    });
+  }
+
+  if (data.temperature_status_code === "high_temperature" || (hasTemperature && temperature >= HIGH_TEMPERATURE_THRESHOLD)) {
+    alerts.push({
+      label: "고온 위험",
+      detail: `온도 ${hasTemperature ? temperature.toFixed(1) : "-"}°C`,
+    });
+  } else if (data.temperature_status_code === "low_temperature" || (hasTemperature && temperature < LOW_TEMPERATURE_THRESHOLD)) {
+    alerts.push({
+      label: "저온 위험",
+      detail: `온도 ${hasTemperature ? temperature.toFixed(1) : "-"}°C`,
+    });
+  }
+
+  if (alerts.length === 0) {
+    return null;
+  }
+
+  return {
+    workerId: data.worker_id,
+    title: alerts.length > 1 ? "복합 위험 감지" : `${alerts[0].label} 감지`,
+    message: `${data.worker_id} 작업자에게 ${alerts.map((alert) => alert.label).join(" · ")} 상태가 감지되었습니다.`,
+    details: alerts.map((alert) => alert.detail),
+  };
+};
+
 export default function Home() {
   const [workers, setWorkers] = useState([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState("monitoring");
+  const [activeAlert, setActiveAlert] = useState(null);
+  const lastAlertStatusRef = useRef({});
+  const workerIdsRef = useRef(new Set());
 
   const [newWorkerId, setNewWorkerId] = useState("");
   const [newWorkerName, setNewWorkerName] = useState("");
@@ -42,10 +88,8 @@ export default function Home() {
   const [editName, setEditName] = useState("");
 
   const [selectedWorkerId, setSelectedWorkerId] = useState("");
-  const [pressure, setPressure] = useState(600);
-  const [temperature, setTemperature] = useState(32.5);
-  const [lat, setLat] = useState(37.5665);
-  const [lng, setLng] = useState(126.9780);
+  const [pressure, setPressure] = useState(3200);
+  const [temperature, setTemperature] = useState(36.5);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -71,12 +115,33 @@ export default function Home() {
   }, [workers, selectedWorkerId, isLoaded]);
 
   useEffect(() => {
+    workerIdsRef.current = new Set(workers.map((worker) => worker.id));
+  }, [workers]);
+
+  useEffect(() => {
     const interval = setInterval(async () => {
       try {
         const response = await fetch("http://localhost:8000/api/status");
         if (response.ok) {
           const data = await response.json();
           if (data.worker_id) {
+            if (!workerIdsRef.current.has(data.worker_id)) {
+              delete lastAlertStatusRef.current[data.worker_id];
+              return;
+            }
+
+            const alertInfo = getAlertInfo(data);
+            if (alertInfo) {
+              const alertStatusKey = `${data.helmet_status_code}|${data.temperature_status_code}`;
+              const previousStatus = lastAlertStatusRef.current[data.worker_id];
+              if (previousStatus !== alertStatusKey) {
+                setActiveAlert(alertInfo);
+              }
+              lastAlertStatusRef.current[data.worker_id] = alertStatusKey;
+            } else {
+              delete lastAlertStatusRef.current[data.worker_id];
+            }
+
             setWorkers((prev) =>
               prev.map((w) =>
                 w.id === data.worker_id
@@ -84,9 +149,12 @@ export default function Home() {
                     ...w,
                     pressure: data.pressure,
                     temperature: data.temperature,
-                    gps_lat: data.gps_lat,
-                    gps_lng: data.gps_lng,
+                    is_wearing: data.is_wearing,
+                    gyro_x: data.gyro_x,
+                    gyro_y: data.gyro_y,
+                    gyro_z: data.gyro_z,
                     helmet_status_code: data.helmet_status_code,
+                    temperature_status_code: data.temperature_status_code,
                     overall_status_code: data.overall_status_code,
                   }
                   : w
@@ -102,7 +170,13 @@ export default function Home() {
 
   const activeWorkers = workers.length;
   const normalWorkers = workers.filter(w => w.overall_status_code === 'normal').length;
-  const warnings = workers.filter(w => w.overall_status_code === 'not_wearing' || w.overall_status_code === 'high_temperature').length;
+  const warnings = workers.filter(w =>
+    w.overall_status_code === 'not_wearing' ||
+    w.overall_status_code === 'high_temperature' ||
+    w.overall_status_code === 'low_temperature' ||
+    w.temperature_status_code === 'high_temperature' ||
+    w.temperature_status_code === 'low_temperature'
+  ).length;
 
   const handleAddWorker = (e) => {
     e.preventDefault();
@@ -118,9 +192,12 @@ export default function Home() {
       name: newWorkerName,
       pressure: null,
       temperature: null,
-      gps_lat: null,
-      gps_lng: null,
+      is_wearing: null,
+      gyro_x: null,
+      gyro_y: null,
+      gyro_z: null,
       helmet_status_code: "waiting",
+      temperature_status_code: "waiting",
       overall_status_code: "waiting"
     };
 
@@ -133,6 +210,8 @@ export default function Home() {
     if (confirm("정말로 이 작업자를 삭제하시겠습니까?")) {
       setWorkers(workers.filter(w => w.id !== id));
       if (selectedWorkerId === id) setSelectedWorkerId("");
+      if (activeAlert?.workerId === id) setActiveAlert(null);
+      delete lastAlertStatusRef.current[id];
     }
   };
 
@@ -160,13 +239,23 @@ export default function Home() {
           worker_id: selectedWorkerId,
           pressure: parseInt(pressure),
           temperature: parseFloat(temperature),
-          gps_lat: parseFloat(lat),
-          gps_lng: parseFloat(lng)
+          is_wearing: parseInt(pressure) >= PRESSURE_THRESHOLD,
+          gyro_x: 0.0,
+          gyro_y: 0.0,
+          gyro_z: 0.0
         })
       });
       if (response.ok) {
         const result = await response.json();
         const updatedData = result.data;
+        const alertInfo = getAlertInfo(updatedData);
+        if (alertInfo) {
+          setActiveAlert(alertInfo);
+          lastAlertStatusRef.current[updatedData.worker_id] = `${updatedData.helmet_status_code}|${updatedData.temperature_status_code}`;
+        } else {
+          delete lastAlertStatusRef.current[updatedData.worker_id];
+        }
+
         setWorkers((prev) =>
           prev.map((w) =>
             w.id === updatedData.worker_id
@@ -174,9 +263,12 @@ export default function Home() {
                 ...w,
                 pressure: updatedData.pressure,
                 temperature: updatedData.temperature,
-                gps_lat: updatedData.gps_lat,
-                gps_lng: updatedData.gps_lng,
+                is_wearing: updatedData.is_wearing,
+                gyro_x: updatedData.gyro_x,
+                gyro_y: updatedData.gyro_y,
+                gyro_z: updatedData.gyro_z,
                 helmet_status_code: updatedData.helmet_status_code,
+                temperature_status_code: updatedData.temperature_status_code,
                 overall_status_code: updatedData.overall_status_code,
               }
               : w
@@ -199,6 +291,43 @@ export default function Home() {
 
       <main className="flex-1 flex flex-col bg-slate-50 relative">
         <div className="absolute inset-0 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:24px_24px] opacity-40 pointer-events-none"></div>
+
+        {activeAlert && (
+          <div className="fixed top-6 right-6 z-50 w-[360px] max-w-[calc(100vw-32px)] rounded-xl border border-amber-300 bg-white shadow-2xl overflow-hidden">
+            <div className="bg-amber-500 px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <span className="flex h-2.5 w-2.5 rounded-full bg-white animate-pulse"></span>
+                <p className="text-sm font-extrabold text-white tracking-wide">관리자 주의 알림</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveAlert(null)}
+                className="text-white/90 hover:text-white text-lg leading-none"
+                aria-label="알림 닫기"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-4">
+              <p className="text-base font-extrabold text-slate-900">{activeAlert.title}</p>
+              <p className="mt-1 text-sm font-semibold text-slate-700">{activeAlert.message}</p>
+              <div className="mt-2 space-y-1">
+                {activeAlert.details.map((detail) => (
+                  <p key={detail} className="text-xs font-mono text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                    {detail}
+                  </p>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveAlert(null)}
+                className="mt-4 w-full rounded-lg bg-slate-900 py-2 text-sm font-bold text-white hover:bg-slate-800 transition"
+              >
+                확인
+              </button>
+            </div>
+          </div>
+        )}
 
         <header className="h-16 border-b border-slate-200 bg-white/90 backdrop-blur-md flex items-center justify-between px-8 relative z-10 shadow-sm">
           <div className="flex-1">
@@ -320,14 +449,13 @@ export default function Home() {
                       <th className="p-4 text-xs font-bold text-slate-500 uppercase">프로필</th>
                       <th className="p-4 text-xs font-bold text-slate-500 uppercase">ID</th>
                       <th className="p-4 text-xs font-bold text-slate-500 uppercase">이름</th>
-                      <th className="p-4 text-xs font-bold text-slate-500 uppercase">현재 위치 (Lat, Lng)</th>
                       <th className="p-4 text-xs font-bold text-slate-500 uppercase text-right">관리</th>
                     </tr>
                   </thead>
                   <tbody>
                     {workers.length === 0 ? (
                       <tr>
-                        <td colSpan="5" className="p-8 text-center text-slate-400">등록된 작업자가 없습니다.</td>
+                        <td colSpan="4" className="p-8 text-center text-slate-400">등록된 작업자가 없습니다.</td>
                       </tr>
                     ) : (
                       workers.map(w => (
@@ -350,9 +478,6 @@ export default function Home() {
                               <span className="font-semibold text-slate-800">{w.name}</span>
                             )}
                           </td>
-                          <td className="p-4 font-mono text-xs text-slate-500">
-                            {w.gps_lat ? `${w.gps_lat.toFixed(4)}, ${w.gps_lng.toFixed(4)}` : "없음"}
-                          </td>
                           <td className="p-4 text-right space-x-2">
                             {editingWorkerId === w.id ? (
                               <button onClick={() => saveEditing(w.id)} className="px-3 py-1 bg-blue-100 text-blue-700 rounded text-xs font-bold hover:bg-blue-200">저장</button>
@@ -368,11 +493,11 @@ export default function Home() {
                 </table>
               </div>
             </div>
-          ) : activeTab === "simulator" ? (
+          ) : (
             <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-md p-8 relative z-10">
               <h2 className="text-3xl font-extrabold text-slate-800 tracking-tight mb-2">무선 센서 시뮬레이터</h2>
               <p className="text-sm text-slate-500 mb-6">
-                가상의 센서 데이터를 서버로 송신하여 대시보드의 실시간 상태 및 지도 위치를 테스트합니다.
+                가상의 센서 데이터를 서버로 송신하여 대시보드의 실시간 상태를 테스트합니다.
               </p>
 
               {workers.length === 0 ? (
@@ -389,10 +514,8 @@ export default function Home() {
                         setSelectedWorkerId(e.target.value);
                         const w = workers.find(x => x.id === e.target.value);
                         if (w) {
-                          setPressure(w.pressure || 600);
-                          setTemperature(w.temperature || 32.5);
-                          setLat(w.gps_lat || 37.5665);
-                          setLng(w.gps_lng || 126.9780);
+                          setPressure(w.pressure || 3200);
+                          setTemperature(w.temperature || 36.5);
                         }
                       }}
                       className="w-full px-4 py-2.5 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-300 font-semibold"
@@ -412,13 +535,13 @@ export default function Home() {
                     <input
                       type="range"
                       min="0"
-                      max="1000"
+                      max="4095"
                       value={pressure}
                       onChange={(e) => setPressure(e.target.value)}
                       className="w-full accent-slate-800"
                     />
                     <p className="text-[11px] text-slate-400 mt-1">
-                      * 500 미만으로 낮추면 안전모를 벗은 것으로 판단하여 경고 상태(`미착용`)로 전환됩니다.
+                      * 시뮬레이터에서는 {PRESSURE_THRESHOLD} 이상이면 착용 상태로 보냅니다. 실제 탈착 전환은 MPU6050 움직임 값으로 판단합니다.
                     </p>
                   </div>
 
@@ -437,35 +560,8 @@ export default function Home() {
                       className="w-full accent-slate-800"
                     />
                     <p className="text-[11px] text-slate-400 mt-1">
-                      * 35.0°C 이상일 경우 고온 경고 상태로 전환됩니다.
+                      * {HIGH_TEMPERATURE_THRESHOLD.toFixed(1)}°C 이상 또는 {LOW_TEMPERATURE_THRESHOLD.toFixed(1)}°C 미만일 경우 온도 위험 상태로 전환됩니다.
                     </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                    <div className="col-span-2">
-                      <label className="block text-sm font-bold text-slate-800">GPS 위치 변경</label>
-                      <p className="text-xs text-slate-500 mb-3">지도 탭에서 이 좌표 기반으로 이동합니다.</p>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">위도 (Lat)</label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        value={lat}
-                        onChange={(e) => setLat(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-400 font-mono text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">경도 (Lng)</label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        value={lng}
-                        onChange={(e) => setLng(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-400 font-mono text-sm"
-                      />
-                    </div>
                   </div>
 
                   <div className="pt-2">
@@ -484,29 +580,6 @@ export default function Home() {
                     </div>
                   )}
                 </form>
-              )}
-            </div>
-          ) : (
-            <div className="h-full flex flex-col">
-              <div className="flex items-center mb-6">
-                <div className="w-1.5 h-6 bg-slate-800 rounded-sm mr-3"></div>
-                <h3 className="text-xl font-bold text-slate-800">실시간 지도</h3>
-                <span className="ml-4 text-sm text-slate-500">작업자들의 현재 위치가 표시됩니다.</span>
-              </div>
-
-              {workers.length === 0 ? (
-                <div className="text-center py-20 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col items-center">
-                  <svg className="w-16 h-16 text-slate-300 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
-                  <p className="text-slate-500 font-medium text-lg">등록된 작업자가 없습니다.</p>
-                  <p className="text-slate-400 mt-1 mb-6">좌측의 '작업자 관리' 메뉴에서 작업자를 먼저 추가해주세요.</p>
-                  <button onClick={() => setActiveTab("management")} className="bg-emerald-600 text-white px-6 py-2 rounded-lg font-bold shadow-sm hover:bg-emerald-700 transition">
-                    작업자 관리로 이동
-                  </button>
-                </div>
-              ) : (
-                <div className="flex-1 min-h-[600px]">
-                  <MapComponent workers={workers} />
-                </div>
               )}
             </div>
           )}

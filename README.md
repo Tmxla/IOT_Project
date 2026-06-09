@@ -18,11 +18,13 @@ IOT_Project/
 
 - `POST /api/sensor`: ESP32에서 보낸 JSON 센서 데이터 수신
 - `GET /api/status`: 최신 작업자 상태 반환
-- 압력 임계값: `500`
-- 온도 임계값: `35.0`
-- 압력이 `500`보다 낮으면 안전모 상태는 `미착용`
-- 온도가 `35.0` 이상이면 온도 상태는 `고온 위험`
-- GPS는 실내 테스트를 위해 고정 좌표 사용
+- 착용 감지 압력 임계값: `3000`
+- 온도 임계값: `39.0` 이상 또는 `33.0` 미만
+- 압력이 `3000` 이상이면 안전모 상태를 `착용`으로 진입
+- 착용 이후 미착용 전환은 MPU6050 자이로/가속도 움직임으로 판단
+- 온도가 `39.0` 이상이면 온도 상태는 `고온 위험`
+- 온도가 `33.0` 미만이면 온도 상태는 `저온 위험`
+- GPS 모듈은 제외하고 대시보드 표시용 고정 좌표 사용
 
 ## 실행 방법
 
@@ -92,10 +94,14 @@ ipconfig
 ```json
 {
   "worker_id": "W01",
-  "pressure": 720,
-  "temperature": 32.5,
+  "pressure": 3500,
+  "temperature": 36.5,
   "gps_lat": 37.5665,
-  "gps_lng": 126.9780
+  "gps_lng": 126.9780,
+  "is_wearing": true,
+  "gyro_x": 0.12,
+  "gyro_y": -0.05,
+  "gyro_z": 0.03
 }
 ```
 
@@ -108,10 +114,15 @@ ipconfig
 ```json
 {
   "worker_id": "W01",
-  "pressure": 720,
-  "temperature": 32.5,
+  "pressure": 3500,
+  "temperature": 36.5,
   "gps_lat": 37.5665,
   "gps_lng": 126.978,
+  "position_type": "fixed",
+  "is_wearing": true,
+  "gyro_x": 0.12,
+  "gyro_y": -0.05,
+  "gyro_z": 0.03,
   "helmet_status": "착용",
   "helmet_status_code": "wearing",
   "temperature_status": "정상",
@@ -148,9 +159,10 @@ python sensor_simulator.py
 상황별 테스트:
 
 ```bash
-python sensor_simulator.py --pressure 720 --temperature 32.5
-python sensor_simulator.py --pressure 300 --temperature 32.5
-python sensor_simulator.py --pressure 720 --temperature 36.5
+python sensor_simulator.py --pressure 3500 --temperature 36.5
+python sensor_simulator.py --pressure 3500 --temperature 36.5 --is-wearing false
+python sensor_simulator.py --pressure 3500 --temperature 40.0
+python sensor_simulator.py --pressure 3500 --temperature 32.0
 ```
 
 2초마다 랜덤 데이터 전송:
@@ -174,19 +186,32 @@ python sensor_simulator.py --url http://192.168.0.10:8000/api/sensor
 5. 업로드 후 시리얼 모니터를 `115200` baud로 엽니다.
 6. 압력값과 서버 응답이 2초마다 출력되는지 확인합니다.
 
+MPU6050의 온도값은 주변 온도나 체온이 아니라 센서 칩 내부 온도에 가깝습니다. 데모에서는 온도 위험 판단용 테스트값으로 사용합니다.
+압력 센서는 `3000` 이상일 때 착용 시작 신호로만 사용하고, 착용 이후 탈착 여부는 MPU6050 움직임 변화로 판단합니다.
+
 ## ESP32 핀 예시
 
 보드마다 핀 표기가 다를 수 있으니 실제 ESP32-C3 SuperMini 핀맵을 한 번 확인하세요.
 
 | 부품 | ESP32-C3 예시 핀 | 설명 |
 | --- | --- | --- |
-| FSR402 압력 센서 | GPIO4 | ADC 입력 |
-| DHT11/DHT22 데이터 | GPIO10 | 추후 온도 센서 연결 시 사용 |
+| FSR402 압력 센서 | GPIO2 | ADC 입력 |
+| MPU6050 SDA | GPIO8 | I2C 데이터 |
+| MPU6050 SCL | GPIO9 | I2C 클럭 |
 | GND | GND | 공통 접지 |
 | 3.3V | 3V3 | 센서 전원 |
 
 FSR402는 10kΩ 저항과 함께 전압 분배 회로로 연결합니다.
 
 ```text
-3.3V ─ FSR402 ─ GPIO4(ADC) ─ 10kΩ ─ GND
+3.3V ─ FSR402 ─ GPIO2(ADC) ─ 10kΩ ─ GND
+```
+
+MPU6050은 I2C로 연결합니다.
+
+```text
+MPU6050 VCC ─ 3V3
+MPU6050 GND ─ GND
+MPU6050 SDA ─ GPIO8
+MPU6050 SCL ─ GPIO9
 ```
