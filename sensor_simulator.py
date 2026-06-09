@@ -6,15 +6,23 @@ from urllib import error, request
 
 
 DEFAULT_SERVER_URL = "http://localhost:8000/api/sensor"
+PRESSURE_WEARING_THRESHOLD = 3000
 
 
-def make_payload(worker_id, pressure, temperature):
+def make_payload(worker_id, pressure, temperature, is_wearing=None):
+    if is_wearing is None:
+        is_wearing = pressure >= PRESSURE_WEARING_THRESHOLD
+
     return {
         "worker_id": worker_id,
         "pressure": pressure,
         "temperature": temperature,
         "gps_lat": 37.5665,
         "gps_lng": 126.9780,
+        "is_wearing": is_wearing,
+        "gyro_x": 0.0,
+        "gyro_y": 0.0,
+        "gyro_z": 0.0,
     }
 
 
@@ -39,6 +47,11 @@ def build_parser():
     parser.add_argument("--pressure", type=int, help="FSR pressure value")
     parser.add_argument("--temperature", type=float, help="Temperature value")
     parser.add_argument(
+        "--is-wearing",
+        choices=["true", "false"],
+        help="Override helmet wearing state sent to the server",
+    )
+    parser.add_argument(
         "--loop",
         action="store_true",
         help="Send random sensor data every 2 seconds",
@@ -54,11 +67,15 @@ def main():
         temperature = args.temperature
 
         if pressure is None:
-            pressure = random.randint(300, 800)
+            pressure = random.randint(3200, 4095)
         if temperature is None:
-            temperature = round(random.uniform(28.0, 38.0), 1)
+            temperature = round(random.uniform(34.0, 38.0), 1)
 
-        payload = make_payload(args.worker_id, pressure, temperature)
+        is_wearing = None
+        if args.is_wearing is not None:
+            is_wearing = args.is_wearing == "true"
+
+        payload = make_payload(args.worker_id, pressure, temperature, is_wearing)
 
         try:
             status, response_json = send_payload(args.url, payload)
